@@ -1,0 +1,28 @@
+{
+	"folders": [
+		{
+			"path": "../../../.agents"
+		},
+		{
+			"path": "../../../.git"
+		},
+		{
+			"path": "../../../.local"
+		},
+		{
+			"path": "../.."
+		},
+		{
+			"path": "../../../attached_assets"
+		},
+		{
+			"path": "../../../lib"
+		},
+		{
+			"path": "../../../node_modules"
+		},
+		{
+			"path": "../../../scripts"
+		}
+	]
+}
