@@ -1,0 +1,2 @@
+# SOLAR-POWERED-WSNs-FOR-FOOD-PRODUCTION-USING-SMART-AQUAPONICS-MONITORING
+This project focus on developing a solar-powered smart aquaponics system that  integrates IoT and wireless sensor network  (WSN) technologies  for  sustainable food production It monitors essential environmental parameters such as water temperature using sensors and a microcontroller. Real-time data is transmitted wirelessly for remote monitoring  
