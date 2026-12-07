@@ -1,0 +1,176 @@
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <OneWire.h>
+#include <DallasTemperature.h>
+#include <DHT.h>
+#include <ESP32Servo.h>
+
+// WiFi Credentials
+const char* ssid = ""YOUR_WIFI_SSID""; 
+const char* password = "YOUR_WIFI_PASSWORD";
+
+// Server Address
+const String serverUrl = "http://YOUR_SERVER_IP:3000/api/sensor-data";
+const String statusUrl = "http://YOUR_SERVER_IP:3000/api/device/status";
+const String feederResetUrl = "http://YOUR_SERVER_IP:3000/api/device/feeder";
+
+int servoPin = 9;
+int openAngle = 90;   // Angle to dispense food
+int closeAngle = 0;   // Initial position
+
+
+// Pin Definitions
+#define ONE_WIRE_BUS 4
+#define DHTPIN 15
+#define DHTTYPE DHT11
+#define TRIG 5
+#define ECHO 18
+#define PH_PIN 34    
+#define RELAY_PIN 19
+#define SERVO_PIN 13
+
+OneWire oneWire(ONE_WIRE_BUS);
+DallasTemperature waterSensor(&oneWire);
+DHT dht(DHTPIN, DHTTYPE);
+Servo feederServo;
+
+void setup() {
+  
+  feederServo.attach(servoPin);
+  feederServo.write(closeAngle);
+  Serial.begin(9600);
+
+
+  Serial.begin(115200);
+  waterSensor.begin();
+  dht.begin();
+  // 1. Set the pin to stop immediately before attaching
+  pinMode(SERVO_PIN, OUTPUT);
+  digitalWrite(SERVO_PIN, LOW); 
+
+  // 2. Attach and send the STOP command (usually 90 for continuous servos)
+  feederServo.attach(SERVO_PIN);
+  feederServo.write(90); 
+  
+  pinMode(TRIG, OUTPUT);
+  pinMode(ECHO, INPUT);
+  pinMode(PH_PIN, INPUT);
+  pinMode(RELAY_PIN, OUTPUT);
+  digitalWrite(RELAY_PIN, HIGH); // Start with Pump OFF
+
+  WiFi.begin(ssid, password);
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.println("\nWiFi Connected!");
+}
+
+void loop() {
+  Serial.println("Feeding time!");
+
+  // Open feeder
+  feederServo.write(openAngle);
+  delay(2000);  // Keep open for 2 seconds
+
+  // Close feeder
+  feederServo.write(closeAngle);
+  delay(1000);
+
+  // Wait for next feeding (e.g., 10 seconds for testing)
+  delay(10000);
+
+  // For real use, change delay to hours:
+  delay(3600000); // 1 hour
+
+
+  static unsigned long lastTime = 0;
+  if ((millis() - lastTime) > 1000) {
+    if (WiFi.status() == WL_CONNECTED) {
+      
+      // 1. SENSOR READING
+      float wTempSum = 0, humSum = 0, distSum = 0, phSum = 0;
+      int samples = 10;
+      for(int i = 0; i < samples; i++) {
+        waterSensor.requestTemperatures();
+        wTempSum += waterSensor.getTempCByIndex(0);
+        humSum += dht.readHumidity();
+        digitalWrite(TRIG, LOW); delayMicroseconds(2);
+        digitalWrite(TRIG, HIGH); delayMicroseconds(10);
+        digitalWrite(TRIG, LOW);
+        distSum += (pulseIn(ECHO, HIGH) * 0.034 / 2);
+        phSum += analogRead(PH_PIN);
+        delay(20); 
+      }
+
+      float wTemp = wTempSum / samples;
+      float hum = humSum / samples;
+      float distance = distSum / samples;
+      // 1. SENSOR READING
+// ... inside the loop ...
+      phSum += analogRead(PH_PIN);
+
+// ... after the samples loop ...
+      float phVoltage = (phSum / samples) * (3.3 / 4095.0);
+      float phValue = 3.5 * phVoltage; // Simple calibration
+
+// ADD THIS FOR DEBUGGING
+      Serial.print("pH Raw: "); Serial.print(phSum/samples);
+      Serial.print(" | pH Voltage: "); Serial.print(phVoltage);
+      Serial.print(" | Final pH: "); Serial.println(phValue);
+      // 1. Logic for Virtual Ammonia (Simulation)
+      float virtualAmmonia = (phValue * 0.05) + (wTemp * 0.01); 
+
+// 2. DEBUGGING (Optional but helpful for your review)
+      Serial.print("Virtual Ammonia: "); Serial.println(virtualAmmonia);
+
+      // 2. SEND DATA
+      HTTPClient http;
+      http.begin(serverUrl);
+      http.addHeader("Content-Type", "application/json");
+
+      // Change ph_level to ph to match the app's METRICS key
+      String jsonPayload = "{\"water_temp\":" + String(wTemp) + 
+                           ",\"air_humidity\":" + String(hum) + 
+                           ",\"ph\":" + String(phValue) + 
+                           ",\"water_level\":" + String(distance) + 
+                           ",\"ammonia\":" + String(virtualAmmonia) + "}"; // Added ammonia here
+                           
+      int httpResponseCode = http.POST(jsonPayload);
+      Serial.println("Data Sent. Status: " + String(httpResponseCode));
+      http.end();
+
+      // 3. FETCH COMMANDS
+      http.begin(statusUrl);
+      int getResponseCode = http.GET();
+      if (getResponseCode > 0) {
+        String payload = http.getString();
+        Serial.println("Command Received: " + payload); 
+        Serial.print("Current Pump State: ");
+        Serial.println(payload.indexOf("\"pump_on\":true") > -1 ? "SWITCHING ON" : "SWITCHING OFF");
+
+        // Pump Logic
+        // Inside your loop() where you fetch commands
+        if (payload.indexOf("\"pump_on\":true") > -1) {
+          digitalWrite(RELAY_PIN, LOW); // Turn ON
+        } else if (payload.indexOf("\"pump_on\":false") > -1) {
+          digitalWrite(RELAY_PIN, HIGH); // Turn OFF
+        }
+        // Inside your loop() where you fetch commands
+      
+        // Feeder Logic
+        if (payload.indexOf("\"feeder_on\":true") > -1) {
+          feederServo.write(90); delay(1500); feederServo.write(0);
+          HTTPClient resetHttp;
+          resetHttp.begin(feederResetUrl); 
+          resetHttp.addHeader("Content-Type", "application/json");
+          resetHttp.POST("{\"state\":false}"); 
+          resetHttp.end();
+        }
+      }
+      http.end();
+    }
+
+    lastTime = millis();
+  }
+}
